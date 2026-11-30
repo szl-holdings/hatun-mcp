@@ -176,16 +176,14 @@ class X402AdmissionTests(unittest.TestCase):
 
     def test_invalid_contexts_are_refused_before_dispatch(self):
         now = int(time.time())
-        token = self.gateway.token()
-        head, payload, signature = token.split(".")
-        tampered = signature[:-2] + ("AA" if signature[-2:] != "AA" else "BB")
         call = rpc("tools/call", {"name": "szl_formula_evaluate",
                                   "arguments": {"name": "sigmoid", "args": {"x": 0}}})
         cases = (
             ("EXPIRED", self.gateway.token(exp=now - 60)),
             ("WRONG_AUDIENCE", self.gateway.token(audience="https://attacker.example.test/mcp/")),
             ("WRONG_AUDIENCE", self.gateway.token(audience=http.PUBLIC_BASE + "/mcp")),
-            ("BAD_SIGNATURE", f"{head}.{payload}.{tampered}"),
+            # A second gateway signs a canonical token with the same kid and a different key.
+            ("BAD_SIGNATURE", Gateway().token()),
             ("WRONG_AMOUNT", self.gateway.token(amount=1_000)),
             ("WRONG_SCHEME", self.gateway.token(scheme="exact")),
             ("MALFORMED_TOKEN", "0xabc"),
