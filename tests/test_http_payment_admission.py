@@ -176,23 +176,14 @@ class X402AdmissionTests(unittest.TestCase):
 
     def test_invalid_contexts_are_refused_before_dispatch(self):
         now = int(time.time())
-        token = self.gateway.token()
-        head, payload, signature = token.split(".")
-        # Tamper at position 0: a full 6-bit base64url position with no
-        # padding constraint ("A" is the only 000000 char, so the decoded
-        # signature byte always changes and EdDSA verification always fails).
-        # A trailing-char tamper can land on the padding-constrained tail
-        # position (only A/Q/g/w are legal there for an 86-char EdDSA
-        # segment); PyJWT then rejects the token as malformed before any
-        # signature check, which is MALFORMED_TOKEN, not BAD_SIGNATURE.
-        tampered = ("A" if signature[0] != "A" else "B") + signature[1:]
         call = rpc("tools/call", {"name": "szl_formula_evaluate",
                                   "arguments": {"name": "sigmoid", "args": {"x": 0}}})
         cases = (
             ("EXPIRED", self.gateway.token(exp=now - 60)),
             ("WRONG_AUDIENCE", self.gateway.token(audience="https://attacker.example.test/mcp/")),
             ("WRONG_AUDIENCE", self.gateway.token(audience=http.PUBLIC_BASE + "/mcp")),
-            ("BAD_SIGNATURE", f"{head}.{payload}.{tampered}"),
+            # A second gateway signs a canonical token with the same kid and a different key.
+            ("BAD_SIGNATURE", Gateway().token()),
             ("WRONG_AMOUNT", self.gateway.token(amount=1_000)),
             ("WRONG_SCHEME", self.gateway.token(scheme="exact")),
             ("MALFORMED_TOKEN", "0xabc"),
