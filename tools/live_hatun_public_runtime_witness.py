@@ -186,6 +186,20 @@ def check_observations(observations, *, expected_source: str):
     ):
         reason("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED")
 
+    # Readiness self-reports and source identity are independent admission
+    # axes. A configured signer/auth chain must not mask missing build
+    # provenance; this is a typed observation, never an authorization.
+    build_identity_missing = (
+        raw_build["status"] == 503
+        and type(deployed) is dict
+        and deployed.get("state") == "UNAVAILABLE"
+        and deployed.get("revision") is None
+    )
+    if build_identity_missing:
+        reason("BUILD_SOURCE_IDENTITY_UNAVAILABLE")
+        if ready_flag:
+            reason("READY_SELF_REPORT_WITH_UNAVAILABLE_BUILD_IDENTITY")
+
     # HTTP denial to an anonymous caller is NOT proof that an authenticated
     # caller exists, can list tools, or has a validated DSSE trust root.
     anonymous_denied = raw_mcp["status"] in (401, 403)

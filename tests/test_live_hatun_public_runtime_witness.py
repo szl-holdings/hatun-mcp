@@ -102,6 +102,76 @@ class PublicRuntimeWitnessTests(unittest.TestCase):
         result = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
         self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", result["reasons"])
 
+    def test_ready_200_and_build_503_is_typed_identity_hold(self):
+        data = good_observations()
+        data[("GET", "/api/build-info")] = json_response(
+            {
+                "service": "hatun-mcp",
+                "build": {"state": "UNAVAILABLE", "revision": None},
+                "receipt_minted": False,
+            },
+            status=503,
+        )
+        report = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
+        self.assertEqual(report["state"], "HOLD")
+        self.assertTrue(report["release_readiness_self_reported"])
+        self.assertEqual(report["build_info_http"], 503)
+        self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", report["reasons"])
+        self.assertIn("BUILD_SOURCE_IDENTITY_UNAVAILABLE", report["reasons"])
+        self.assertIn("READY_SELF_REPORT_WITH_UNAVAILABLE_BUILD_IDENTITY", report["reasons"])
+        self.assertFalse(report["production_authorized"])
+
+    def test_build_503_and_not_ready_does_not_report_ready_contradiction(self):
+        data = good_observations()
+        data[("GET", "/readyz")] = json_response(
+            {"status": "not_ready", "ready": False, "checks": {}},
+            status=503,
+        )
+        data[("GET", "/api/build-info")] = json_response(
+            {"build": {"state": "UNAVAILABLE", "revision": None}},
+            status=503,
+        )
+        report = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
+        self.assertIn("BUILD_SOURCE_IDENTITY_UNAVAILABLE", report["reasons"])
+        self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", report["reasons"])
+        self.assertNotIn("READY_SELF_REPORT_WITH_UNAVAILABLE_BUILD_IDENTITY", report["reasons"])
+        self.assertEqual(report["state"], "HOLD")
+
+    def test_ready_claim_without_signer_does_not_trigger_full_ready_conflict(self):
+        data = good_observations()
+        data[("GET", "/readyz")]["raw"] = json.dumps(
+            {
+                "status": "ready", "ready": True,
+                "checks": {
+                    "receipt_chain": "VERIFIED",
+                    "signer": "UNAVAILABLE",
+                    "authentication": "CONFIGURED",
+                },
+                "signer_mode": "ECDSA-P256",
+            }
+        ).encode("utf-8")
+        data[("GET", "/api/build-info")] = json_response(
+            {"build": {"state": "UNAVAILABLE", "revision": None}},
+            status=503,
+        )
+        report = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
+        self.assertFalse(report["release_readiness_self_reported"])
+        self.assertIn("BUILD_SOURCE_IDENTITY_UNAVAILABLE", report["reasons"])
+        self.assertIn("RUNTIME_SIGNER_NOT_CONFIGURED", report["reasons"])
+        self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", report["reasons"])
+        self.assertNotIn("READY_SELF_REPORT_WITH_UNAVAILABLE_BUILD_IDENTITY", report["reasons"])
+        self.assertFalse(report["production_authorized"])
+
+    def test_mismatched_valid_source_has_no_missing_build_identity_label(self):
+        data = good_observations()
+        data[("GET", "/api/build-info")] = json_response(
+            {"build": {"state": "OBSERVED", "revision": "f" * 40}},
+        )
+        report = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
+        self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", report["reasons"])
+        self.assertNotIn("BUILD_SOURCE_IDENTITY_UNAVAILABLE", report["reasons"])
+        self.assertNotIn("READY_SELF_REPORT_WITH_UNAVAILABLE_BUILD_IDENTITY", report["reasons"])
+
     def test_health_200_does_not_make_ready(self):
         data = good_observations()
         data[("GET", "/readyz")] = json_response(
