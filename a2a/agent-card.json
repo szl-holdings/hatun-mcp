@@ -1,0 +1,162 @@
+{
+  "name": "Hatun Governed Agent Gateway (SZL)",
+  "description": "Governed agent-to-agent delegation surface for the SZL estate: inference (owned cortex, a11oy code chat, companion reason), evidence-grade OSINT (killinchu drones/vessels), formal verification (Lean), formula evaluation, estate state reads, health batteries, and the five PURIQ governance gates (Yuyay-13 acceptance gate, Khipu receipt chain, DSSE signing, Byzantine mesh quorum n>=3f+1 arithmetic, PAC-Bayes bound). Every governed call emits a Khipu receipt and a DSSE-signed response; the gateway abstains fail-closed rather than fabricating. Call this agent when another agent needs governed, receipt-carrying execution over SZL backend services.",
+  "version": "0.1.0-a2a-proposal",
+  "provider": {
+    "organization": "SZL Holdings",
+    "url": "https://github.com/szl-holdings"
+  },
+  "documentationUrl": "https://github.com/szl-holdings/hatun-mcp",
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": false,
+    "extendedAgentCard": false
+  },
+  "supportedInterfaces": [
+    {
+      "url": "https://a-11-oy.com/a2a/v1",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "securitySchemes": {
+    "hatunOpsKey": {
+      "type": "httpAuthSecurityScheme",
+      "scheme": "bearer",
+      "description": "Hatun operator key, provisioned out-of-band; never embedded in this card."
+    }
+  },
+  "securityRequirements": {
+    "hatunOpsKey": {
+      "required": [
+        "governed-delegation"
+      ]
+    }
+  },
+  "defaultInputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "governed_inference",
+      "name": "Governed inference",
+      "description": "Owned-cortex inference, a11oy code chat, companion and operator reasoning through the governed gateway with Khipu receipts.",
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "inference",
+        "governed",
+        "receipts"
+      ]
+    },
+    {
+      "id": "governance_gates",
+      "name": "PURIQ governance gates",
+      "description": "Yuyay-13 acceptance gate check, Khipu append+verify, DSSE sign, Byzantine mesh quorum status (n>=3f+1 arithmetic), PURIQ master orchestration, and the PAC-Bayes governance bound as callable operations.",
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "governance",
+        "quorum",
+        "dsse",
+        "pacbayes"
+      ]
+    },
+    {
+      "id": "estate_osint",
+      "name": "Killinchu OSINT detect/cue",
+      "description": "Drone/vessel OSINT detection and cueing over the killinchu organ, receipt-carrying.",
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "osint",
+        "killinchu",
+        "drones"
+      ]
+    },
+    {
+      "id": "formal_verify",
+      "name": "Lean formal verification",
+      "description": "szl_lean_verify and formula evaluation for proof-carrying claims.",
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "lean",
+        "formal-methods"
+      ]
+    },
+    {
+      "id": "estate_state",
+      "name": "Estate state reads",
+      "description": "GitHub estate snapshot, frontier chain read, wayra recent events, doctrine v11 locked-numbers lookup.",
+      "inputModes": [
+        "text/plain"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "estate",
+        "state",
+        "doctrine"
+      ]
+    },
+    {
+      "id": "health_battery",
+      "name": "Health + thesis batteries",
+      "description": "Immune scan, sentinel scan, battery score, Yuyay score, thesis query, holo cells, lambda quorum.",
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "health",
+        "battery"
+      ]
+    },
+    {
+      "id": "axle_oracle",
+      "name": "AXLE secondary oracles",
+      "description": "Eight corroborating oracle tools (corroborate, never authorize; fail-closed abstain).",
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ],
+      "tags": [
+        "axle",
+        "oracle",
+        "abstain"
+      ]
+    }
+  ]
+}
