@@ -1,0 +1,62 @@
+{
+  "schema": "szl.wiring.v1",
+  "repository": "szl-holdings/hatun-mcp",
+  "classification": "PARTIAL",
+  "target": "WIRED",
+  "layers": {
+    "python_backend": {
+      "present": true,
+      "existing": "health marker"
+    },
+    "frontend_adapter": {
+      "present": false,
+      "reason": "MCP service; no UI contract"
+    },
+    "evidence_boundary": {
+      "present": true,
+      "existing": [
+        "tests/",
+        "receipts where present"
+      ]
+    },
+    "ci_operations": {
+      "present": true,
+      "existing": [
+        ".github/workflows/",
+        "tests/"
+      ]
+    }
+  },
+  "quartet": {
+    "python": true,
+    "frontend": false,
+    "lean": false,
+    "rust": false,
+    "coq": false,
+    "rationale": "MCP service remains Python-first; no forced UI/native layer."
+  },
+  "hf_alignment": {
+    "mapping_status": "EXPLICIT_MAPPING_REQUIRED",
+    "candidate_assets": [
+      "SZLHOLDINGS/agents-studio"
+    ],
+    "immutable_revision_required": true
+  },
+  "leader_study": [
+    {
+      "name": "Model Context Protocol",
+      "source": "https://github.com/modelcontextprotocol/modelcontextprotocol",
+      "adoption": "Capability-scoped MCP tools/resources."
+    },
+    {
+      "name": "FastMCP",
+      "source": "https://github.com/jlowin/fastmcp",
+      "adoption": "Study ergonomic MCP service boundaries."
+    }
+  ],
+  "acceptance": [
+    "validate JSON manifest",
+    "existing CI and health evidence"
+  ],
+  "rollback": "Delete manifest from branch."
+}
