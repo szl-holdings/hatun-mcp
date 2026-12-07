@@ -32,7 +32,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://a-11-oy.com"
 Source = "https://github.com/szl-holdings/hatun-mcp"
-Hugging Face = "https://huggingface.co/SZLHOLDINGS"
+"Hugging Face" = "https://huggingface.co/SZLHOLDINGS"
 
 
 [tool.setuptools]
