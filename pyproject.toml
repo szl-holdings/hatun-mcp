@@ -36,7 +36,7 @@ Source = "https://github.com/szl-holdings/hatun-mcp"
 
 
 [tool.setuptools]
-packages = ["hatun_mcp", "hatun_mcp.adapters", "hatun_mcp.tools"]
+packages = ["hatun_mcp", "hatun_mcp.adapters", "hatun_mcp.policy", "hatun_mcp.receipts", "hatun_mcp.tools"]
 
 [tool.setuptools.dynamic]
 version = {attr = "hatun_mcp.__version__"}
