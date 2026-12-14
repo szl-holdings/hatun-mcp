@@ -37,6 +37,10 @@ COPY hatun_mcp/dsse.py            /app/hatun_mcp/dsse.py
 COPY hatun_mcp/quorum.py          /app/hatun_mcp/quorum.py
 COPY hatun_mcp/loop.py            /app/hatun_mcp/loop.py
 COPY hatun_mcp/axle.py            /app/hatun_mcp/axle.py
+COPY hatun_mcp/policy/__init__.py   /app/hatun_mcp/policy/__init__.py
+COPY hatun_mcp/policy/approvals.py  /app/hatun_mcp/policy/approvals.py
+COPY hatun_mcp/receipts/__init__.py /app/hatun_mcp/receipts/__init__.py
+COPY hatun_mcp/receipts/call_digest.py /app/hatun_mcp/receipts/call_digest.py
 COPY hatun_mcp/tools/__init__.py          /app/hatun_mcp/tools/__init__.py
 COPY hatun_mcp/tools/governance_tools.py  /app/hatun_mcp/tools/governance_tools.py
 COPY hatun_mcp/tools/axle_bridge.py       /app/hatun_mcp/tools/axle_bridge.py
