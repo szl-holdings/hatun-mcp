@@ -67,6 +67,10 @@ is configured; without one the signer runs in explicit `PLACEHOLDER` mode and
 
 ---
 
+## Scope and data boundary
+
+The excerpt states no clinical or data-acceptance boundary. Whether the repository is non-clinical or not for clinical use is UNKNOWN, and patient-data, PHI, and synthetic-only constraints are unstated.
+
 ## What this is
 
 A **real, operational** Model Context Protocol server built on the official `mcp`
@@ -242,6 +246,13 @@ made with that historical default cannot establish an exclusive signer identity.
 ---
 
 ## Run locally (stdio)
+
+## What this is NOT
+
+- The public Hatun Gateway product is not proof that this package's `/mcp/` endpoint or a newly added tool is deployed.
+- Local startup is not proof of backend reachability; it proves only the local process.
+- DSSE signing is not independent of operator configuration: receipts are DSSE-signed only when an operator signing key is configured. Without one, the signer runs in explicit `PLACEHOLDER` mode and `/readyz` reports `not_ready`.
+- `hf-deploy` is not to be recreated; the standalone Hatun Hugging Face publisher was retired on September 3, 2026.
 
 ```bash
 pip install -r requirements.txt
