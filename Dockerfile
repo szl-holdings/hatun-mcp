@@ -56,6 +56,10 @@ COPY hatun_mcp/memory_court/gateway.py       /app/hatun_mcp/memory_court/gateway
 COPY hatun_mcp/memory_court/khipu_writer.py  /app/hatun_mcp/memory_court/khipu_writer.py
 COPY hatun_mcp/memory_court/receipts.py      /app/hatun_mcp/memory_court/receipts.py
 COPY hatun_mcp/memory_court/trust_root.py    /app/hatun_mcp/memory_court/trust_root.py
+COPY hatun_mcp/policy/__init__.py /app/hatun_mcp/policy/__init__.py
+COPY hatun_mcp/policy/approvals.py /app/hatun_mcp/policy/approvals.py
+COPY hatun_mcp/receipts/__init__.py /app/hatun_mcp/receipts/__init__.py
+COPY hatun_mcp/receipts/call_digest.py /app/hatun_mcp/receipts/call_digest.py
 COPY README.md                    /app/README.md
 
 # The DSSE signing key is injected at runtime as a Space secret
