@@ -2,7 +2,7 @@
 # HF Space sdk=docker. Port 7860 is the HF Spaces convention.
 # Doctrine v11 LOCKED — 749 / 14 / 163 — per-file COPY (no directory copies).
 # SPDX-License-Identifier: Apache-2.0
-FROM mirror.gcr.io/library/python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM mirror.gcr.io/library/python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -37,6 +37,10 @@ COPY hatun_mcp/dsse.py            /app/hatun_mcp/dsse.py
 COPY hatun_mcp/quorum.py          /app/hatun_mcp/quorum.py
 COPY hatun_mcp/loop.py            /app/hatun_mcp/loop.py
 COPY hatun_mcp/axle.py            /app/hatun_mcp/axle.py
+COPY hatun_mcp/policy/__init__.py   /app/hatun_mcp/policy/__init__.py
+COPY hatun_mcp/policy/approvals.py  /app/hatun_mcp/policy/approvals.py
+COPY hatun_mcp/receipts/__init__.py /app/hatun_mcp/receipts/__init__.py
+COPY hatun_mcp/receipts/call_digest.py /app/hatun_mcp/receipts/call_digest.py
 COPY hatun_mcp/tools/__init__.py          /app/hatun_mcp/tools/__init__.py
 COPY hatun_mcp/tools/governance_tools.py  /app/hatun_mcp/tools/governance_tools.py
 COPY hatun_mcp/tools/axle_bridge.py       /app/hatun_mcp/tools/axle_bridge.py
