@@ -72,6 +72,29 @@ container signature.
    configured signer, then sustained health, privacy, rollback and on-call.
    Only separately budgeted, model-qualified work can activate GPU training.
 
+## Private image check on a cloud Docker host
+
+This check boots the release image once in an isolated container. Supply the full
+digest and commit from a reviewed release record and make the image available in
+the local Docker cache first. The image publisher recorded this pair in the
+[build and attest job for the December 14 source](https://github.com/szl-holdings/hatun-mcp/actions/runs/49416332519/job/152105617832).
+
+```bash
+bash tools/private_image_canary.sh \
+  sha256:0302d6a3bcca9d3d4c2f2d7f23b267948b21c090f62325f0c34844e224882d3a \
+  bceeb249ee7241ea1c7a81d648b6180bb977ba67
+```
+
+Run on a Linux host with Bash and Docker. The command uses the image entrypoint,
+a read-only root filesystem, a temporary in-memory directory and a private
+network namespace with only loopback. It does not publish ports, mount host
+volumes, pull images or pass operator credentials. The output is a one-line JSON
+record after container removal. Exit zero requires a healthy process, a build
+identity matching the supplied commit, a 503 readiness response reporting
+unavailable signing and authentication, and an anonymous MCP denial. A passing
+result covers the isolated image only. Follow the protected admission procedure
+above for signer trust, actual operator access and production traffic.
+
 ## Reproduction tests
 
     python -m unittest discover -s tests -p test_live_hatun_public_runtime_witness.py -v
