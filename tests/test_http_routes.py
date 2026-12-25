@@ -14,12 +14,14 @@ fails CI instead of shipping a dead button to the Space:
 Run hermetically (no organ network): HATUN_MCP_DISABLE_DYNAMIC=true.
 SPDX-License-Identifier: Apache-2.0
 """
+import asyncio
 import base64
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -361,6 +363,82 @@ def test_oauth_protected_resource_metadata_is_rfc9728_discovery():
 def test_healthz_and_pubkey_resolve():
     assert client.get("/healthz").status_code == 200
     assert client.get("/pubkey").status_code == 200
+
+
+def test_probes_recheck_and_fail_closed(monkeypatch):
+    results = [True, False, False]
+    monkeypatch.setattr(server_http.KHIPU, "verify", lambda: results.pop(0))
+    live = client.get("/healthz")
+    assert live.status_code == 200 and live.json()["chain_verified"] is True
+    assert live.headers["cache-control"] == "no-store"
+    invalid = client.get("/healthz")
+    assert invalid.status_code == 200 and invalid.json()["chain_verified"] is False
+    failed = client.get("/readyz")
+    assert failed.status_code == 503
+    assert failed.json()["checks"]["receipt_chain"] == "FAILED"
+    # Exhausting the list raises, which must never reuse a previous result.
+    assert client.get("/healthz").status_code == 503
+    unavailable = client.get("/readyz")
+    assert unavailable.status_code == 503
+    assert unavailable.json()["checks"]["receipt_chain"] == "UNAVAILABLE"
+
+
+def test_stalled_probe_bounds_work_and_recovers(monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def slow_verify():
+        calls.append(threading.get_ident())
+        return release.wait(2)
+
+    monkeypatch.setattr(server_http.KHIPU, "verify", slow_verify)
+    monkeypatch.setattr(server_http, "_PROBE_TIMEOUT_SECONDS", 0.05)
+
+    async def exercise():
+        try:
+            live = await server_http.healthz(None)
+            assert live.status_code == 503
+            assert json.loads(live.body)["chain_verified"] is False
+            assert calls and calls[0] != threading.get_ident()
+            probes = await asyncio.gather(*(server_http.readyz(None) for _ in range(8)))
+            assert all(r.status_code == 503 for r in probes)
+            assert all(json.loads(r.body)["checks"]["receipt_chain"] == "UNAVAILABLE"
+                       for r in probes)
+            assert len(calls) == 1
+        finally:
+            release.set()
+        monkeypatch.setattr(server_http, "_PROBE_TIMEOUT_SECONDS", 1.0)
+        recovered = await server_http.healthz(None)
+        assert json.loads(recovered.body)["chain_verified"] is True
+        assert len(calls) == 2
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_probe_keeps_its_slot_until_worker_returns(monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked():
+        entered.set()
+        return release.wait(2)
+
+    monkeypatch.setattr(server_http.KHIPU, "verify", blocked)
+
+    async def exercise():
+        probe = asyncio.create_task(server_http.healthz(None))
+        try:
+            async with asyncio.timeout(1):
+                while not entered.is_set():
+                    await asyncio.sleep(0.001)
+            probe.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await probe
+            assert server_http._PROBE_SLOT.locked()
+        finally:
+            release.set()
+        assert (await server_http.healthz(None)).status_code == 200
+
+    asyncio.run(exercise())
 
 
 def test_build_info_is_exact_source_bound(monkeypatch):
