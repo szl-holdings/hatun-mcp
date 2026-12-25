@@ -73,6 +73,8 @@ def _process_writer(pipe, dsn, epoch):
                     break
                 if command == "check":
                     result = chain.verify()
+                elif command == "observation":
+                    result = chain.observation()
                 elif command == "history":
                     result = chain.recent(0)
                 elif command == "concurrent":
@@ -125,6 +127,7 @@ def test_two_process_handoff_and_complete_nonempty_restart(estate, monkeypatch):
     with worker(dsns[1], 2) as second:
         with worker(dsns[0], 1) as first, worker(dsns[0], 1) as duplicate:
             assert ask(first, "history") == history
+            assert ask(first, "observation") == (31, history[-1]["continuum_hash"], 0)
             assert ask(second, "check") is False
             assert ask(duplicate, "check") is False
             with pytest.raises(ChainUnavailable):
@@ -149,8 +152,10 @@ def test_two_process_handoff_and_complete_nonempty_restart(estate, monkeypatch):
             assert ask(second, "history") == snapshot
             continuation = ask(second, "continue")
             assert continuation["prev_hash"] == move["expected_head"]
+            assert ask(second, "observation") == (44, continuation["continuum_hash"], 1)
     with worker(dsns[1], 2) as restarted:
         assert ask(restarted, "history") == [*snapshot, continuation]
+        assert ask(restarted, "observation") == (44, continuation["continuum_hash"], 0)
     promote(admin, old_writer=writers[1], new_writer=writers[0], expected_epoch=2,
             expected_depth=44, expected_head=continuation["continuum_hash"])
     with worker(dsns[0], 1) as stale_a, worker(dsns[0], 3) as rollback:

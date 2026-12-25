@@ -99,6 +99,7 @@ class PostgresChain(KhipuChain):
         self._lock = threading.RLock()
         self._lease = None
         self._failed_write = False
+        self._process_depth = 0
 
     def _authority(self, conn):
         matched = conn.execute(
@@ -163,6 +164,7 @@ class PostgresChain(KhipuChain):
             try:
                 with self._durable_append() as append_context:
                     yield append_context
+                self._process_depth += 1
             except Exception:
                 if self._lease is not None:
                     self._failed_write = True
@@ -206,6 +208,12 @@ class PostgresChain(KhipuChain):
             with conn.transaction():
                 self._authority(conn)
                 return check_history(conn)
+
+    def observation(self):
+        """Read the persisted checkpoint and this process's confirmed count together."""
+        with self._lock:
+            depth, head = self._state()
+            return depth, head, self._process_depth
 
     def depth(self):
         return self._state()[0]
