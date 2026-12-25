@@ -46,6 +46,17 @@ jobs:
             tests/test_http_payment_admission.py -q
           node --test tests/test_owned_cortex_console.mjs
 
+      - name: Exercise durable receipt handoff against private PostgreSQL
+        env:
+          HATUN_MCP_DISABLE_DYNAMIC: "true"
+        run: |
+          pg_bin="$(pg_config --bindir)"
+          pg_stage="$(mktemp -d)"
+          "$pg_bin/initdb" -D "$pg_stage/data" --auth-local=trust --auth-host=reject
+          "$pg_bin/pg_ctl" -D "$pg_stage/data" -l "$pg_stage/log" -o "-k $pg_stage -c listen_addresses='' -p 25432" -w start
+          trap '"$pg_bin/pg_ctl" -D "$pg_stage/data" -m fast -w stop' EXIT
+          HATUN_TEST_PG_DSN="host=$pg_stage port=25432 dbname=postgres user=$(id -un)" python -m pytest -q tests/test_khipu_postgres.py
+
   container-contract:
     name: build and exercise pinned Space image
     needs: test

@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+from contextlib import nullcontext
+from functools import wraps
 from typing import Any, Awaitable, Callable, Optional
 import unittest
 
@@ -28,9 +30,12 @@ def selected_source(filename, names, values):
                    and node.name in names]
     # The helper is absent at the audit baseline; loading that revision must
     # reproduce behavioral failures, not fail merely because a helper was added.
-    assert set(names) - {"_backend_succeeded", "observed_signer_mode"} <= {node.name for node in definitions}
+    assert set(names) - {"_backend_succeeded", "observed_signer_mode", "_with_writer_admission"} <= {node.name for node in definitions}
     assert all(not node.decorator_list or node.decorator_list == []
-               or isinstance(node, ast.ClassDef) for node in definitions)
+               or isinstance(node, ast.ClassDef)
+               or (node.name == "governed" and len(node.decorator_list) == 1
+                   and isinstance(node.decorator_list[0], ast.Name)
+                   and node.decorator_list[0].id == "_with_writer_admission") for node in definitions)
     module = ModuleType("_hatun_synthetic_" + path.stem)
     module.__dict__.update(values)
     sys.modules[module.__name__] = module
@@ -83,14 +88,15 @@ class GenericValidationTests(unittest.TestCase):
             return kwargs
 
         context = lambda value: SimpleNamespace(get=lambda: value)
-        module = selected_source("server.py", ("_scope_ok", "_backend_succeeded", "governed", "_summ"), dict(
+        module = selected_source("server.py", ("_scope_ok", "_backend_succeeded", "_with_writer_admission", "governed", "_summ"), dict(
+            wraps=wraps,
             Any=Any, Optional=Optional, time=SimpleNamespace(time=lambda: 1),
             DEFAULT_LATENCY_BUDGET=1, ALLOW_ANON=False,
             _ctx_client=context("synthetic-client" if authenticated else None),
             _ctx_scope=context("read"), _ctx_sovereign=context(False), _ctx_second_approver=context(None),
             _ctx_payment=context(payment),
             CLIENTS=SimpleNamespace(reputation=lambda _: 1, record=lambda _, **kw: recorded.append(kw)),
-            KHIPU=SimpleNamespace(verify=lambda: True, emit=emit), SIGNER=object(),
+            KHIPU=SimpleNamespace(verify=lambda: True, emit=emit, admission=nullcontext), SIGNER=object(),
             yuyay_gate=lambda _: SimpleNamespace(
                 passed=gate_passes, min_axis_value=1,
                 scores={} if gate_passes else {"axis": 0.0},
@@ -157,7 +163,7 @@ class GenericValidationTests(unittest.TestCase):
             if broken_chain:
                 raise ValueError("synthetic-private-marker")
             return verification
-        values = dict(SIGNER=signer, KHIPU=SimpleNamespace(verify=verify),
+        values = dict(SIGNER=signer, KHIPU=SimpleNamespace(verify=verify, storage_kind="PROCESS_MEMORY"),
                       DOCTRINE=dict(protocol_revision="synthetic"),
                       http_auth_configured=lambda: True,
                       JSONResponse=lambda content, **kw: dict(content=content, **kw))
