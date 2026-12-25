@@ -10,3 +10,5 @@ PyJWT>=2.15.1,<3          # PAYMENT-CONTEXT (EdDSA JWT) verification; Cloudflare
 py_ecc>=8.0.0           # BLS12-381 aggregate signatures (real curve; honest Merkle fallback if absent)
 pytest>=9.2.0           # test suite (test_server, test_quorum, test_adapters, test_governance)
 pytest-asyncio>=1.5.0  # async test support
+
+psycopg[binary]>=3.2,<4  # PostgreSQL receipt store
