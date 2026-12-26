@@ -8,6 +8,9 @@ Run: python -m unittest discover -s tests -p test_generic_validation.py -v
 from __future__ import annotations
 
 import ast
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +31,7 @@ def selected_source(filename, names, values):
                    and node.name in names]
     # The helper is absent at the audit baseline; loading that revision must
     # reproduce behavioral failures, not fail merely because a helper was added.
-    assert set(names) - {"_backend_succeeded", "observed_signer_mode"} <= {node.name for node in definitions}
+    assert set(names) - {"_backend_succeeded", "observed_signer_mode", "_probe_chain"} <= {node.name for node in definitions}
     assert all(not node.decorator_list or node.decorator_list == []
                or isinstance(node, ast.ClassDef) for node in definitions)
     module = ModuleType("_hatun_synthetic_" + path.stem)
@@ -163,8 +166,13 @@ class GenericValidationTests(unittest.TestCase):
                       JSONResponse=lambda content, **kw: dict(content=content, **kw))
         if hasattr(helper, "observed_signer_mode"):
             values["observed_signer_mode"] = helper.observed_signer_mode
-        module = selected_source("server_http.py", ("readyz",), values)
-        return immediate(module.readyz(None))
+        # Exercise the same asynchronous verifier as the HTTP handler. Keep
+        # this fixture independent of the server and its process-wide worker.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            values.update(asyncio=asyncio, _PROBE_EXECUTOR=executor,
+                          _PROBE_SLOT=threading.Lock(), _PROBE_TIMEOUT_SECONDS=1.0)
+            module = selected_source("server_http.py", ("readyz", "_probe_chain"), values)
+            return asyncio.run(module.readyz(None))
 
     def test_http_readiness_unknown_modes_are_503(self):
         for signer in (object(), SimpleNamespace(mode=None), SimpleNamespace(mode="unknown"),

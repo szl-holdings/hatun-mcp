@@ -26,6 +26,8 @@ import json
 import logging
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
@@ -874,11 +876,43 @@ async def console_state_route(request: Request):
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
+_PROBE_TIMEOUT_SECONDS = 1.0
+_PROBE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chain-probe")
+_PROBE_SLOT = threading.Lock()
+
+
+async def _probe_chain() -> str:
+    """Recheck on every probe. Bound both admission and the caller's wait."""
+    try:
+        async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+            # KhipuChain.verify takes its own thread lock and walks the full
+            # history. Never enqueue more work behind a timed-out verification.
+            while not _PROBE_SLOT.acquire(blocking=False):
+                await asyncio.sleep(0.01)
+            try:
+                job = _PROBE_EXECUTOR.submit(KHIPU.verify)
+            except BaseException:
+                _PROBE_SLOT.release()
+                raise
+            # A timeout or disconnect cannot stop a running thread. Only
+            # completion of the underlying job may release its slot.
+            job.add_done_callback(lambda _: _PROBE_SLOT.release())
+            verified = await asyncio.wrap_future(job)
+            return "VERIFIED" if verified is True else "FAILED"
+    except Exception:
+        return "UNAVAILABLE"
+
+
 async def healthz(request: Request):
-    return JSONResponse({"status": "ok", "service": "hatun-mcp",
-                         "chain_verified": KHIPU.verify(),
-                         "signer_mode": SIGNER.mode,
-                         "protocol_revision": DOCTRINE["protocol_revision"]})
+    state = await _probe_chain()
+    available = state != "UNAVAILABLE"
+    return JSONResponse(
+        {"status": "ok" if available else "unavailable", "service": "hatun-mcp",
+         "chain_verified": state == "VERIFIED", "signer_mode": SIGNER.mode,
+         "protocol_revision": DOCTRINE["protocol_revision"]},
+        status_code=200 if available else 503,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def readyz(request: Request):
@@ -888,11 +922,8 @@ async def readyz(request: Request):
     remain alive while the receipt chain is invalid or the real signing key is
     absent; callers must not infer signed-tool readiness from ``/healthz``.
     """
-    try:
-        chain_verified = KHIPU.verify() is True
-        chain_state = "VERIFIED" if chain_verified else "FAILED"
-    except Exception:
-        chain_verified, chain_state = False, "UNAVAILABLE"
+    chain_state = await _probe_chain()
+    chain_verified = chain_state == "VERIFIED"
     signer_mode = observed_signer_mode(SIGNER)
     signer_ready = signer_mode == "ECDSA-P256"
     auth_ready = http_auth_configured()
