@@ -42,6 +42,7 @@ from hatun_mcp.governance import DsseSigner  # noqa: E402
 from hatun_mcp.deployment import public_base  # noqa: E402
 # CI enumerates this module explicitly; include the HTTP admission regressions.
 from test_http_admission import HttpAdmissionTests  # noqa: E402,F401
+from test_http_smoke_client import HttpSmokeClientTests  # noqa: E402,F401
 
 BASE = server_http.PUBLIC_BASE
 REPO = "https://github.com/szl-holdings/hatun-mcp"
