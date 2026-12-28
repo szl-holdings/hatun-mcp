@@ -98,7 +98,7 @@ class PostgresChain(KhipuChain):
         self._pid = os.getpid()
         self._lock = threading.RLock()
         self._lease = None
-        self._failed_write = False
+        self._write_pending = False
         self._process_depth = 0
 
     def _authority(self, conn):
@@ -112,7 +112,7 @@ class PostgresChain(KhipuChain):
     def _writer(self):
         # A PostgreSQL session lock is held until close/crash. Never transfer a lease
         # over a pooled transaction connection, a fork, or a silently reconnected session.
-        if self._failed_write:
+        if self._write_pending:
             raise ChainUnavailable("Khipu writer requires recovery after an unacknowledged append")
         if os.getpid() != self._pid:
             raise ChainUnavailable("Create the Khipu chain after forking")
@@ -160,19 +160,7 @@ class PostgresChain(KhipuChain):
 
     @contextmanager
     def _append_context(self):
-        with self._lock:
-            try:
-                with self._durable_append() as append_context:
-                    yield append_context
-                self._process_depth += 1
-            except Exception:
-                if self._lease is not None:
-                    self._failed_write = True
-                raise
-
-    @contextmanager
-    def _durable_append(self):
-        with db_errors():
+        with self._lock, db_errors():
             conn = self._writer()
             with conn.transaction():
                 self._authority(conn)
@@ -180,16 +168,21 @@ class PostgresChain(KhipuChain):
 
                 def append(receipt):
                     body = encoded(receipt)
+                    params = (depth + 1, body, body_digest(body), receipt.receipt_id)
+                    # Fence only once the database write could be in flight.
+                    # Local construction or serialization errors leave the writer usable.
+                    self._write_pending = True
                     conn.execute("INSERT INTO hatun_khipu.receipts (seq, body, checksum, receipt_id) "
-                                 "VALUES (%s,%s,%s,%s)",
-                                 (depth + 1, body, body_digest(body), receipt.receipt_id))
+                                 "VALUES (%s,%s,%s,%s)", params)
                     updated = conn.execute("UPDATE hatun_khipu.tip SET depth=%s, head=%s "
                                            "WHERE singleton AND depth=%s AND head=%s",
                                            (depth + 1, receipt.continuum_hash, depth, head))
                     if updated.rowcount != 1:
                         raise ChainUnavailable("Khipu tip changed")
                 yield True, head, append
-            # The enclosing emit() forwards and acknowledges only after COMMIT.
+            # A failed or uncertain COMMIT must leave the writer fenced.
+            self._write_pending = False
+            self._process_depth += 1
 
     def verify(self):
         try:

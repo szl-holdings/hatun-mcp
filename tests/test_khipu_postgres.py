@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import math
 import multiprocessing
 import os
 import uuid
@@ -182,6 +183,46 @@ def test_trusted_genesis_only_and_atomic_restore(estate):
     try:
         assert chain.verify() and chain.depth() == 0
         assert emit(chain, "first")["prev_hash"] == KhipuChain.GENESIS
+    finally:
+        chain.close()
+
+
+def test_registered_governance_tools_keep_the_writer_usable(estate):
+    from hatun_mcp.governance import ClientRegistry
+    from hatun_mcp.tools import register_governance_tools
+
+    admin, _, dsns, _ = estate
+    history, path, args = fixture_export(estate, 1)
+    restore(admin, path, **args)
+    chain = PostgresChain(dsns[0], 1)
+    tools = {}
+
+    class Registry:
+        def tool(self):
+            def register(fn):
+                tools[fn.__name__] = fn
+                return fn
+            return register
+
+    try:
+        register_governance_tools(Registry(), chain, DsseSigner(), ClientRegistry())
+        append = tools["khipu_append_and_verify"]
+        parent = history[0]["continuum_hash"]
+        first = asyncio.run(append({"sample": 1}, parent_hash=parent))
+        assert first["verified"] and first["parent_hash_matched_tip"]
+        assert first["prev_hash"] == parent
+
+        with pytest.raises(ValueError):
+            asyncio.run(append({"sample": float("inf")}))
+        assert chain.verify()
+        assert chain.observation() == (2, first["hash"], 1)
+
+        bound = asyncio.run(tools["governance_pacbayes_bound"](0.5, 1.0, 100, 1e-320))
+        assert math.isfinite(bound["bound"])
+        last = asyncio.run(append({"sample": 2}, parent_hash=parent))
+        assert last["verified"] and not last["parent_hash_matched_tip"]
+        assert last["prev_hash"] == bound["receipt"]["continuum_hash"]
+        assert chain.observation() == (4, last["hash"], 3)
     finally:
         chain.close()
 
