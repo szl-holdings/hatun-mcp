@@ -1,6 +1,6 @@
 name: sbom
 
-# SBOM generation via Syft. Runs on PR + nightly; uploads SBOM artifact;
+# SBOM generation via Syft. Runs on PRs, pushes to main and nightly. Uploads an SBOM artifact and
 # commits SBOM to attestations branch on schedule.
 # ADDITIVE. Doctrine v11 LOCKED 749/14/163 locked_at c7c0ba17
 #
@@ -11,6 +11,8 @@ name: sbom
 
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: '23 2 * * *'   # nightly 02:23 UTC
   workflow_dispatch:
