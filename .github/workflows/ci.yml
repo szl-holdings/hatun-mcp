@@ -58,6 +58,16 @@ jobs:
           trap '"$pg_bin/pg_ctl" -D "$pg_stage/data" -m fast -w stop' EXIT
           HATUN_TEST_PG_DSN="host=$pg_stage port=25432 dbname=postgres user=$(id -un)" python -m pytest -v tests/test_khipu_postgres.py
 
+      - name: Verify a physical PostgreSQL backup after signed writer loss
+        timeout-minutes: 4
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_KIND" = github-hosted
+          env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME="$RUNNER_TEMP" \
+            HATUN_MCP_DISABLE_DYNAMIC=true HATUN_CI_PHYSICAL_RECOVERY=1 \
+            python -m pytest -v -s tests/test_khipu_physical_recovery.py
+
   container-contract:
     name: build and exercise pinned Space image
     needs: test

@@ -252,6 +252,10 @@ def test_signed_acknowledgment_survives_writer_crash_promotion_and_restart(estat
     # transaction lock immediately. Never override a live writer's authority.
     with psycopg.connect(admin, autocommit=True, options="-c statement_timeout=5000") as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (LOCK_NAMESPACE, WRITER_LOCK))
+    _promote_and_verify(admin, writers, dsns, expected, tip, public_key)
+
+
+def _promote_and_verify(admin, writers, dsns, expected, tip, public_key):
     promote(admin, old_writer=writers[0], new_writer=writers[1], expected_epoch=1,
             expected_depth=32, expected_head=tip)
     with closing(PostgresChain(dsns[0], 1)) as stale:

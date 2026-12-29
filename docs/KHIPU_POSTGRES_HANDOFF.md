@@ -46,6 +46,14 @@ acknowledges receipt 32 and exits without closing the writer session. The
 test promotes a second login, checks that the old login cannot append,
 and verifies the linked 33rd receipt after reopening the store. It checks
 every signature with an independently retained ephemeral public key and
-rejects a corrupted signature in a copy. The database stays online on the
-same CI host. Separate rehearsals must cover host loss, database recovery
-and continuity of the production receipt history.
+rejects a corrupted signature in a copy. That test keeps PostgreSQL online.
+
+A separate hosted test starts a fresh PostgreSQL instance with a private
+Unix socket and no network listener. After the writer exits, it takes a
+physical backup with streamed WAL, stops the source, verifies a separate
+copy using `pg_verifybackup` and starts the recovered instance. It compares
+all signed receipts against the acknowledged history and rejects a stale
+checkpoint before promotion. Both clusters run sequentially on one runner.
+This covers recovery from a backup taken after the final acknowledgement.
+It leaves host loss, writes after the backup, cross-host fencing and the
+production receipt history for separate operator rehearsals.
