@@ -1,5 +1,7 @@
 """Integration tests use an explicitly supplied, disposable PostgreSQL test cluster."""
 import asyncio
+import base64
+import copy
 import hashlib
 import json
 import math
@@ -7,16 +9,21 @@ import multiprocessing
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 import psycopg
 import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from hatun_mcp.governance import DsseSigner, KhipuChain
 from hatun_mcp.khipu_admin import promote, restore
-from hatun_mcp.khipu_postgres import ChainUnavailable, PostgresChain, configured_chain_from_env
+from hatun_mcp.khipu_postgres import (
+    LOCK_NAMESPACE, WRITER_LOCK, ChainUnavailable, PostgresChain, configured_chain_from_env,
+)
 
 
 def emit(chain, operation, signer=None):
@@ -113,12 +120,17 @@ def ask(worker_pipe, command):
     return worker_pipe.recv()
 
 
-def test_two_process_handoff_and_complete_nonempty_restart(estate, monkeypatch):
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+def _install_ephemeral_signer(monkeypatch):
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    monkeypatch.delenv("HATUN_MCP_SIGNING_KEY_PATH", raising=False)
     monkeypatch.setenv("HATUN_MCP_SIGNING_KEY", pem.decode())
+    return key.public_key()
+
+
+def test_two_process_handoff_and_complete_nonempty_restart(estate, monkeypatch):
+    _install_ephemeral_signer(monkeypatch)
     admin, writers, dsns, _ = estate
     history, path, args = fixture_export(estate, 31)
     assert all(r["dsse"]["signatures"] for r in history)
@@ -162,6 +174,111 @@ def test_two_process_handoff_and_complete_nonempty_restart(estate, monkeypatch):
     with worker(dsns[0], 1) as stale_a, worker(dsns[0], 3) as rollback:
         assert ask(stale_a, "former-epoch") == "FENCED"
         assert ask(rollback, "history") == [*snapshot, continuation]
+
+
+def _assert_signed_history(rows, public_key):
+    """Rebuild the packets and DSSE signing bytes independently of the signer."""
+    previous = "0" * 64
+    seen = set()
+    for row in rows:
+        packet = row.copy()
+        dsse = packet.pop("dsse")
+        continuum_hash = packet.pop("continuum_hash")
+        assert packet["chain_verified"] is True
+        assert packet["receipt_id"] not in seen
+        seen.add(packet["receipt_id"])
+        assert packet["prev_hash"] == previous
+        raw = json.dumps(packet, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        assert digest == continuum_hash
+        assert dsse["payloadType"] == "application/vnd.szl.hatun-mcp.response+json"
+        assert dsse["_mode"] == "ECDSA-P256"
+        assert len(dsse["signatures"]) == 1
+        assert dsse["signatures"][0]["keyid"] == "szlholdings-ec-p256"
+        payload = base64.b64decode(dsse["payload"], validate=True)
+        signature = base64.b64decode(dsse["signatures"][0]["sig"], validate=True)
+        expected = {"continuum_hash": digest, "receipt": packet}
+        assert payload == json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+        type_bytes = dsse["payloadType"].encode()
+        pae = b"DSSEv1 %d %s %d %s" % (len(type_bytes), type_bytes, len(payload), payload)
+        public_key.verify(signature, pae, ec.ECDSA(hashes.SHA256()))
+        previous = continuum_hash
+    return previous
+
+
+def _crash_after_ack(pipe, dsn):
+    chain = PostgresChain(dsn, 1)
+    row = emit(chain, "before-crash", DsseSigner())
+    pipe.send(row)
+    os._exit(73)  # Test child only. Skip graceful cleanup of the writer session.
+
+
+def _acknowledged_crash(dsn):
+    ctx = multiprocessing.get_context("spawn")
+    parent, child = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_crash_after_ack, args=(child, dsn))
+    try:
+        proc.start()
+        child.close()
+        if not parent.poll(15):
+            raise TimeoutError("Writer did not acknowledge before crash")
+        row = parent.recv()
+        proc.join(15)
+        assert proc.exitcode == 73
+        return row
+    finally:
+        parent.close()
+        child.close()
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(5)
+        if proc.is_alive():
+            proc.kill()
+            proc.join(5)
+        assert not proc.is_alive()
+        proc.close()
+
+
+def test_signed_acknowledgment_survives_writer_crash_promotion_and_restart(estate, monkeypatch):
+    admin, writers, dsns, _ = estate
+    public_key = _install_ephemeral_signer(monkeypatch)
+    history, path, args = fixture_export(estate, 31)
+    restore(admin, path, **args)
+    acknowledged = _acknowledged_crash(dsns[0])
+    expected = [*history, acknowledged]
+    tip = _assert_signed_history(expected, public_key)
+
+    # Wait for PostgreSQL to observe the lost session. Autocommit releases the
+    # transaction lock immediately. Never override a live writer's authority.
+    with psycopg.connect(admin, autocommit=True, options="-c statement_timeout=5000") as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (LOCK_NAMESPACE, WRITER_LOCK))
+    promote(admin, old_writer=writers[0], new_writer=writers[1], expected_epoch=1,
+            expected_depth=32, expected_head=tip)
+    with closing(PostgresChain(dsns[0], 1)) as stale:
+        with pytest.raises(ChainUnavailable):
+            emit(stale, "stale-writer", DsseSigner())
+
+    with closing(PostgresChain(dsns[1], 2)) as promoted:
+        assert promoted.observation() == (32, tip, 0)
+        assert promoted.recent(0) == expected
+        continuation = emit(promoted, "after-crash", DsseSigner())
+        assert continuation["prev_hash"] == tip
+        assert promoted.observation() == (33, continuation["continuum_hash"], 1)
+
+    with closing(PostgresChain(dsns[1], 2)) as reopened:
+        rows = reopened.recent(0)
+        assert rows == [*expected, continuation]
+        assert reopened.observation() == (33, _assert_signed_history(rows, public_key), 0)
+
+    # Changing only the acknowledged row's signature preserves the hash links.
+    # The independent envelope verifier must still reject this copy.
+    corrupted = copy.deepcopy(rows)
+    entry = corrupted[31]["dsse"]["signatures"][0]
+    signature = bytearray(base64.b64decode(entry["sig"], validate=True))
+    signature[-1] ^= 1
+    entry["sig"] = base64.b64encode(signature).decode()
+    with pytest.raises(InvalidSignature):
+        _assert_signed_history(corrupted, public_key)
 
 
 def test_trusted_genesis_only_and_atomic_restore(estate):

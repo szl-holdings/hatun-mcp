@@ -40,3 +40,12 @@ never authorizes promotion. Without the flag the generic report is unchanged.
 ## Isolated tests
 
 Set `HATUN_TEST_PG_DSN` only for a disposable standalone test cluster. The test harness creates uniquely named databases and two roles per scenario and cleans them up after the test. Run `python -m pytest -q tests/test_khipu_postgres.py`. The CI workflow starts a private Unix-socket-only PostgreSQL instance for these tests.
+
+The crash test restores 31 synthetic signed receipts. Its disposable child
+acknowledges receipt 32 and exits without closing the writer session. The
+test promotes a second login, checks that the old login cannot append,
+and verifies the linked 33rd receipt after reopening the store. It checks
+every signature with an independently retained ephemeral public key and
+rejects a corrupted signature in a copy. The database stays online on the
+same CI host. Separate rehearsals must cover host loss, database recovery
+and continuity of the production receipt history.
