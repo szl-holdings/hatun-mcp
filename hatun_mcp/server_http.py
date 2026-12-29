@@ -936,6 +936,7 @@ async def readyz(request: Request):
             "checks": {
                 "receipt_chain": chain_state,
                 "receipt_storage": KHIPU.storage_kind,
+                "receipt_replication_required": getattr(KHIPU, "replication_required", False),
                 "signer": "CONFIGURED" if signer_ready else "UNAVAILABLE",
                 "authentication": "CONFIGURED" if auth_ready else "UNAVAILABLE",
             },

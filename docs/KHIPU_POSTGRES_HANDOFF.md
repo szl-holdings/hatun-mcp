@@ -4,7 +4,7 @@ The optional PostgreSQL backend serializes Hatun receipt appends on one admitted
 
 ## First migration
 
-1. Identify the deployed revision, the current writer and its signer trust root. Stop accepting receipt-producing requests and drain in-flight operations while retaining the original process. The legacy chain lives in that process. An ordinary restart loses access to it. Recover the full ordered receipt objects through the owner's authorized export procedure, including envelopes and every field. The public recent resource contains at most 20 entries. A public zero-depth response describes just the observed process and requires the owner to establish continuity with earlier process lifetimes.
+1. Identify the deployed revision, the current writer and its signer trust root. Stop accepting receipt-producing requests and drain in-flight operations while retaining the original process. The legacy chain lives in that process. An ordinary restart loses access to it. Recover the full ordered receipt objects through the owner's authorized export procedure, including envelopes and every field. The recent resource retains at most 20 entries and the legacy hosted HTTP allowlist excludes it. A public zero-depth response describes just the observed process and requires the owner to establish continuity with earlier process lifetimes.
 2. Save the full export as UTF-8 JSON Lines in a private location. Independently pin a checkpoint document before import. Include `origin` (owner's instance identifier), `source_revision` (40 lowercase hex digits), `captured_at` (timestamp with timezone), `depth`, `head`, and `export_sha256` (digest of the exact export bytes). Retain the checkpoint's SHA-256 through a separately trusted channel. A verified empty origin uses a zero-byte export, the zero-depth genesis head and the digest of zero bytes. Verify signatures against the admitted public trust root under the applicable historical policy. The importer verifies full-envelope preservation and existing Hatun hash linkage. Signer trust and origin authorization come from the owner.
 3. Prepare a dedicated database and pre-existing, separately provisioned login roles. The selected runtime role must have no elevated privileges or inherited administrative roles. Use a dedicated database with no broad default grants. Through the operator environment, bind `HATUN_KHIPU_ADMIN_DSN` and invoke `python -m hatun_mcp.khipu_admin restore --file <private-export> --checkpoint <private-checkpoint> --checkpoint-sha256 <independent-digest> --writer <first-login>`. Receipt validation, schema creation, the immutable bootstrap checkpoint and role admission commit together. An existing schema or mismatch aborts the operation. Keep any observed production evidence out of Git.
 4. Configure each process with `HATUN_KHIPU_MODE=postgres`, its own protected `HATUN_KHIPU_DSN` and its admitted `HATUN_KHIPU_EPOCH`. The first admission is epoch 1. A missing or partial durable configuration fails at startup. A legacy process with none of these settings still uses process memory. Keep database-owner credentials out of application processes. Use one application worker per writer and never fork a live session.
@@ -55,5 +55,44 @@ copy using `pg_verifybackup` and starts the recovered instance. It compares
 all signed receipts against the acknowledged history and rejects a stale
 checkpoint before promotion. Both clusters run sequentially on one runner.
 This covers recovery from a backup taken after the final acknowledgement.
-It leaves host loss, writes after the backup, cross-host fencing and the
-production receipt history for separate operator rehearsals.
+The synchronous drill below covers writes made after a backup.
+
+## Synchronous physical standby
+
+Use `HATUN_KHIPU_MODE=postgres-replicated` for the two-database path.
+Keep the primary DSN and epoch above. Supply `HATUN_KHIPU_REPLICA_DSN`
+for a direct connection to the admitted physical standby using the same
+application role and database. Pin the endpoints independently with verified
+TLS, restrict replication access to the designated host, and give the hosts
+independent storage and failure domains. Require fsync on both hosts and
+exactly `synchronous_standby_names = 'hatun_sync'` on the primary, with
+the designated WAL receiver using that application name. Never reuse it
+for another receiver. Verify the streaming peer identity and sync state in
+the operator deployment. A role name and a matching checkpoint alone do
+not establish the identity of a host.
+
+The writer requests remote_apply. It checks replay before backend admission
+and before appending. After committing it checks the signed envelope bytes,
+checkpoint, ordered history, writer and epoch on the standby before returning.
+Loss of confirmation fences that writer even if the local commit succeeded.
+Reconcile any uncertain append before restarting. The ordinary postgres
+mode only requires one database. For this release require the readiness
+check `receipt_replication_required=true` in addition to the checks above.
+Verify full-history read latency against the readiness timeout at real scale.
+
+Fencing a database host is a separate operator action. Isolate the former
+primary from writes and ingress and establish that it cannot restart as
+primary. Verify the acknowledged tip on the survivor before promotion.
+Establish a new synchronous standby before admitting the next writer.
+Reconcile the final checkpoint, rotate the writer and advance the epoch as
+above. Never automatically promote based on loss of connectivity.
+
+The isolated CI drill starts a private streaming pair with 31 signed rows,
+rejects a loopback primary and paused replay, then acknowledges eight more
+receipts. It immediately stops the primary without a checkpoint and promotes
+the survivor. A third cluster restores synchronous protection before the new
+writer appends. The drill checks all 40 signatures after reopening and
+injects a mismatched confirmation for receipt 41 to check refusal and
+fencing. All three disposable data directories share a single hosted runner.
+Cross-host fencing and the real production archive still need independent
+operational evidence.

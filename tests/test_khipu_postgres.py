@@ -416,3 +416,18 @@ def test_inflight_guard_prevents_promotion_after_writer_session_closes(estate):
             promote(admin, **move)
     promote(admin, **move)
     assert not first.verify()
+
+
+@pytest.mark.parametrize("mode,replica", [
+    (None, "standby"), ("postgres", "standby"), ("postgres-replicated", None),
+    ("postgres-replicated", " "), ("postgres-replicated", "primary"),
+])
+def test_partial_replicated_configuration_fails_closed(monkeypatch, mode, replica):
+    for name, value in (("MODE", mode), ("REPLICA_DSN", replica),
+                        ("DSN", "primary" if mode else None), ("EPOCH", "1" if mode else None)):
+        if value is None:
+            monkeypatch.delenv("HATUN_KHIPU_" + name, raising=False)
+        else:
+            monkeypatch.setenv("HATUN_KHIPU_" + name, value)
+    with pytest.raises(ChainUnavailable):
+        configured_chain_from_env()

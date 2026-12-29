@@ -24,13 +24,17 @@ def configured_chain_from_env():
     dsn = os.environ.get("HATUN_KHIPU_DSN")
     epoch = os.environ.get("HATUN_KHIPU_EPOCH")
     mode = os.environ.get("HATUN_KHIPU_MODE")
-    if mode is None and dsn is None and epoch is None:
+    replica = os.environ.get("HATUN_KHIPU_REPLICA_DSN")
+    if mode is None and dsn is None and epoch is None and replica is None:
         return KhipuChain()
-    if mode != "postgres":
+    if mode == "postgres-replicated":
+        if not replica or not replica.strip() or replica == dsn:
+            raise ChainUnavailable("Replicated Khipu requires a separate standby")
+    elif mode != "postgres" or replica is not None:
         raise ChainUnavailable("Set HATUN_KHIPU_MODE=postgres for durable Khipu")
-    if not dsn or not epoch or not epoch.isascii() or not epoch.isdecimal() or int(epoch) < 1:
+    if not dsn or not dsn.strip() or not epoch or not epoch.isascii() or not epoch.isdecimal() or int(epoch) < 1:
         raise ChainUnavailable("Durable Khipu requires its database and positive writer epoch")
-    return PostgresChain(dsn, int(epoch))
+    return PostgresChain(dsn, int(epoch), replica_dsn=replica)
 
 
 @contextmanager
@@ -89,10 +93,32 @@ def check_history(conn):
     return depth, head
 
 
+def check_standby(conn, expected_identity, depth, head, expected_body):
+    """Confirm replay of the precise receipt, including its signature."""
+    row = conn.execute(
+        "SELECT pg_is_in_recovery(), current_setting('fsync'), session_user, "
+        "current_database(), checkpoint_sha256 FROM hatun_khipu.bootstrap WHERE singleton"
+    ).fetchone()
+    if row != (True, "on", *expected_identity):
+        raise ChainUnavailable("Khipu standby identity mismatch")
+    active = conn.execute(
+        "SELECT NOT pg_is_wal_replay_paused() AND EXISTS (SELECT 1 FROM pg_stat_wal_receiver)"
+    ).fetchone()
+    if active != (True,) or check_history(conn) != (depth, head):
+        raise ChainUnavailable("Khipu standby unavailable or behind")
+    if expected_body is not None:
+        receipt = conn.execute("SELECT body FROM hatun_khipu.receipts WHERE seq = %s",
+                               (depth,)).fetchone()
+        if receipt != (expected_body,):
+            raise ChainUnavailable("Khipu standby receipt mismatch")
+
+
 class PostgresChain(KhipuChain):
     storage_kind = "POSTGRESQL"
 
-    def __init__(self, dsn, epoch):
+    def __init__(self, dsn, epoch, *, replica_dsn=None):
+        self._replica_dsn = replica_dsn
+        self.replication_required = replica_dsn is not None
         self._dsn = dsn
         self._epoch = epoch
         self._pid = os.getpid()
@@ -109,6 +135,22 @@ class PostgresChain(KhipuChain):
         if not matched:
             raise ChainUnavailable("Khipu writer is fenced")
 
+    def _check_replica(self, primary, depth, head, expected_body=None):
+        if self._replica_dsn is None:
+            return
+        row = primary.execute(
+            "SELECT pg_is_in_recovery(), current_setting('fsync'), "
+            "current_setting('synchronous_commit'), current_setting('synchronous_standby_names'), "
+            "session_user, current_database(), checkpoint_sha256 "
+            "FROM hatun_khipu.bootstrap WHERE singleton"
+        ).fetchone()
+        if not row or row[:4] != (False, "on", "remote_apply", "hatun_sync"):
+            raise ChainUnavailable("Khipu requires the synchronous primary")
+        with connect(self._replica_dsn) as replica, replica.transaction():
+            replica.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            self._authority(replica)
+            check_standby(replica, row[4:], depth, head, expected_body)
+
     def _writer(self):
         # A PostgreSQL session lock is held until close/crash. Never transfer a lease
         # over a pooled transaction connection, a fork, or a silently reconnected session.
@@ -122,6 +164,8 @@ class PostgresChain(KhipuChain):
             return self._lease
         conn = connect(self._dsn)
         try:
+            if self.replication_required:
+                conn.execute("SET synchronous_commit = 'remote_apply'")
             self._authority(conn)
             locked = conn.execute("SELECT pg_try_advisory_lock(%s, %s)",
                                   (LOCK_NAMESPACE, WRITER_LOCK)).fetchone()[0]
@@ -155,7 +199,10 @@ class PostgresChain(KhipuChain):
                     raise ChainUnavailable("Khipu handoff in progress")
                 self._authority(drain)
                 with self._lock:
-                    self._writer()
+                    conn = self._writer()
+                    if self.replication_required:
+                        with conn.transaction():
+                            self._check_replica(conn, *check_history(conn))
                 yield
 
     @contextmanager
@@ -165,12 +212,16 @@ class PostgresChain(KhipuChain):
             with conn.transaction():
                 self._authority(conn)
                 depth, head = check_history(conn)
+                self._check_replica(conn, depth, head)
+                pending = None
 
                 def append(receipt):
+                    nonlocal pending
                     body = encoded(receipt)
                     params = (depth + 1, body, body_digest(body), receipt.receipt_id)
                     # Fence only once the database write could be in flight.
                     # Local construction or serialization errors leave the writer usable.
+                    pending = (depth + 1, receipt.continuum_hash, body)
                     self._write_pending = True
                     conn.execute("INSERT INTO hatun_khipu.receipts (seq, body, checksum, receipt_id) "
                                  "VALUES (%s,%s,%s,%s)", params)
@@ -180,7 +231,13 @@ class PostgresChain(KhipuChain):
                     if updated.rowcount != 1:
                         raise ChainUnavailable("Khipu tip changed")
                 yield True, head, append
-            # A failed or uncertain COMMIT must leave the writer fenced.
+            # A successful local COMMIT is insufficient. A cancelled synchronous
+            # wait can commit locally with a warning. Never acknowledge until the
+            # designated standby independently returns this exact envelope.
+            if pending is None:
+                raise ChainUnavailable("Khipu append did not produce a receipt")
+            self._check_replica(conn, *pending)
+            # A failed or uncertain COMMIT or replay must leave the writer fenced.
             self._write_pending = False
             self._process_depth += 1
 
@@ -190,7 +247,7 @@ class PostgresChain(KhipuChain):
                 conn = self._writer()
                 with conn.transaction():
                     self._authority(conn)
-                    check_history(conn)
+                    self._check_replica(conn, *check_history(conn))
             return True
         except ChainUnavailable:
             return False
