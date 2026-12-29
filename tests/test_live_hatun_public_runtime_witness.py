@@ -6,7 +6,9 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tools" / "live_hatun_public_runtime_witness.py"
@@ -71,6 +73,71 @@ class PublicRuntimeWitnessTests(unittest.TestCase):
         self.assertFalse(outcome["operator_authenticated_tools_list_verified"])
         self.assertFalse(outcome["independent_dsse_signature_verified"])
         self.assertFalse(outcome["production_authorized"])
+
+    def test_postgres_observation_is_opt_in_and_sanitized(self):
+        reason = "POSTGRES_RECEIPT_STORAGE_NOT_REPORTED"
+        for label, expected in (
+            ("POSTGRESQL", "POSTGRESQL"),
+            ("PROCESS_MEMORY", "PROCESS_MEMORY"),
+            ("postgresql", "UNAVAILABLE"),
+            ("unexpected-private-value", "UNAVAILABLE"),
+            (["POSTGRESQL"], "UNAVAILABLE"),
+            ({"POSTGRESQL": True}, "UNAVAILABLE"),
+            (None, "UNAVAILABLE"),
+        ):
+            with self.subTest(label=label):
+                data = good_observations()
+                ready = json.loads(data[("GET", "/readyz")]["raw"])
+                ready["checks"]["receipt_storage"] = label
+                data[("GET", "/readyz")] = json_response(ready)
+                generic = W.check_observations(data, expected_source=W.SOURCE_MAIN_AT_REVIEW)
+                self.assertNotIn("receipt_storage", generic)
+                self.assertNotIn(reason, generic["reasons"])
+                strict = W.check_observations(
+                    data, expected_source=W.SOURCE_MAIN_AT_REVIEW, require_postgres=True
+                )
+                self.assertEqual(strict["receipt_storage"], expected)
+                self.assertEqual(reason in strict["reasons"], expected != "POSTGRESQL")
+                self.assertNotIn("unexpected-private-value", json.dumps(strict))
+                self.assertTrue(strict["release_readiness_self_reported"])
+                self.assertEqual(strict["state"], "HOLD")
+                self.assertFalse(strict["production_authorized"])
+
+    def test_postgres_label_does_not_override_unready_chain_or_source_drift(self):
+        data = good_observations()
+        ready = json.loads(data[("GET", "/readyz")]["raw"])
+        ready["checks"].update(receipt_storage="POSTGRESQL", receipt_chain="UNAVAILABLE")
+        data[("GET", "/readyz")] = json_response(ready, status=503)
+        report = W.check_observations(data, expected_source="f" * 40, require_postgres=True)
+        self.assertEqual(report["receipt_storage"], "POSTGRESQL")
+        self.assertIn("READYZ_NOT_ADMITTED", report["reasons"])
+        self.assertIn("RECEIPT_CHAIN_NOT_VERIFIED", report["reasons"])
+        self.assertIn("DEPLOYED_SOURCE_REVISION_NOT_ADMITTED", report["reasons"])
+        self.assertFalse(report["release_readiness_self_reported"])
+        self.assertFalse(report["production_authorized"])
+
+    def test_postgres_cli_missing_storage_uses_same_four_requests_and_holds(self):
+        data = good_observations()
+        calls = []
+
+        def fake_fetch(method, path):
+            calls.append((method, path))
+            return data[(method, path)]
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "witness.json"
+            with (
+                patch.object(W, "observe", partial(W.observe, fetch=fake_fetch)),
+                patch("builtins.print") as output,
+            ):
+                self.assertEqual(W.main(["--require-postgres", "--out", str(path)]), 2)
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(calls, list(W.ROUTES))
+        for receipt in (report, json.loads(output.call_args.args[0])):
+            self.assertEqual(receipt["state"], "HOLD")
+            self.assertEqual(receipt["receipt_storage"], "UNAVAILABLE")
+            self.assertIn("POSTGRES_RECEIPT_STORAGE_NOT_REPORTED", receipt["reasons"])
+            self.assertFalse(receipt["production_authorized"])
 
     def test_live_503_and_missing_auth_binding_hold(self):
         observations = good_observations()

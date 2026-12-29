@@ -20,6 +20,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
+    "psycopg[binary]>=3.2,<4",
     "mcp>=2.3.0,<3",
     "httpx>=0.28.1",
     "starlette>=1.10.0",

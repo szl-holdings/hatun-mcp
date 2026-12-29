@@ -28,6 +28,7 @@ import json
 import os
 import time
 from contextvars import ContextVar
+from functools import wraps
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -41,11 +42,11 @@ from typing import Annotated
 from pydantic import Field
 from .deployment import PUBLIC_BASE
 from .formula_receipts import bind_formula_call, canonical_bytes, formula_request
+from .khipu_postgres import configured_chain_from_env
 from .governance import (
     DOCTRINE,
     ClientRegistry,
     DsseSigner,
-    KhipuChain,
     YUYAY_AXES,
     YUYAY_FLOORS,
     hatun_mcp_factor,
@@ -55,7 +56,7 @@ from .governance import (
 )
 
 # ── Global governance singletons ────────────────────────────────────────────────
-KHIPU = KhipuChain()
+KHIPU = configured_chain_from_env()
 SIGNER = DsseSigner()
 CLIENTS = ClientRegistry()
 
@@ -156,6 +157,22 @@ def _backend_succeeded(backend: Any) -> bool:
     return status is None or (type(status) is int and 200 <= status < 400)
 
 
+def _with_writer_admission(function):
+    @wraps(function)
+    async def admitted(**kwargs):
+        entered = False
+        try:
+            with KHIPU.admission():
+                entered = True
+                return await function(**kwargs)
+        finally:
+            backend = kwargs.get("backend_coro")
+            if not entered and hasattr(backend, "close"):
+                backend.close()
+    return admitted
+
+
+@_with_writer_admission
 async def governed(
     *,
     tool: str,

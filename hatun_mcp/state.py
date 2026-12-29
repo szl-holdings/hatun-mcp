@@ -191,12 +191,16 @@ def console_state(*, mcp: Any, khipu: Any, signer: Any, doctrine: dict,
     build_state, revision = _observed_revision()
 
     try:
-        chain_verified = khipu.verify() is True
+        if getattr(khipu, "storage_kind", None) == "POSTGRESQL":
+            depth, head, process_depth = khipu.observation()
+            chain_verified = True
+        else:
+            chain_verified = khipu.verify() is True
+            depth = process_depth = khipu.depth()
+            head = khipu.head_hash()
         chain_state = "VERIFIED" if chain_verified else "FAILED"
-        depth = khipu.depth()
-        head = khipu.head_hash()
     except Exception:
-        chain_verified, chain_state, depth, head = False, UNAVAILABLE, None, None
+        chain_verified, chain_state, depth, head, process_depth = False, UNAVAILABLE, None, None, None
 
     signer_mode = observed_signer_mode(signer)
     signed = signer_mode == "ECDSA-P256"
@@ -232,7 +236,8 @@ def console_state(*, mcp: Any, khipu: Any, signer: Any, doctrine: dict,
         },
         "khipu": {
             "chain": chain_state,
-            "receipts_this_process": depth,
+            "receipts_this_process": process_depth,
+            "chain_depth": depth,
             "head_hash": head,
             "genesis": depth == 0 if isinstance(depth, int) else None,
             "link": "HASH-LINKED",

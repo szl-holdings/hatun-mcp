@@ -18,6 +18,8 @@ SPDX-License-Identifier: Apache-2.0
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
+
 import base64
 from copy import deepcopy
 import hashlib
@@ -220,11 +222,23 @@ class KhipuChain:
     """
 
     GENESIS = "0" * 64
+    storage_kind = "PROCESS_MEMORY"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._receipts: list[KhipuReceipt] = []
         self._last_hash = self.GENESIS
+
+    def admission(self):
+        return nullcontext()
+
+    @contextmanager
+    def _append_context(self):
+        with self._lock:
+            def append(receipt):
+                self._receipts.append(receipt)
+                self._last_hash = receipt.continuum_hash
+            yield self._verify_unlocked(), self._last_hash, append
 
     def _hash_packet(self, packet: dict) -> str:
         blob = json.dumps(packet, sort_keys=True, separators=(",", ":")).encode()
@@ -247,8 +261,7 @@ class KhipuChain:
         # The chain owns its history. Callers may reuse or mutate their input
         # after emission without changing an already hashed/signed packet.
         detail = deepcopy(detail)
-        with self._lock:
-            chain_ok = self._verify_unlocked()
+        with self._append_context() as (chain_ok, previous, append):
             rid = str(uuid.uuid4())
             ts = time.time()
             packet = {
@@ -264,7 +277,7 @@ class KhipuChain:
                 "puriq_score": puriq_score,
                 "detail": detail,
                 "chain_verified": chain_ok,
-                "prev_hash": self._last_hash,
+                "prev_hash": previous,
             }
             continuum = self._hash_packet(packet)
             dsse = signer.sign({"continuum_hash": continuum, "receipt": packet}) if signer else None
@@ -276,7 +289,7 @@ class KhipuChain:
                 operation_id=operation_id,
                 status=status,
                 chain_verified=chain_ok,
-                prev_hash=self._last_hash,
+                prev_hash=previous,
                 continuum_hash=continuum,
                 tripwire=tripwire,
                 yuyay_min_axis=yuyay_min_axis,
@@ -285,8 +298,7 @@ class KhipuChain:
                 detail=detail,
                 dsse=dsse,
             )
-            self._receipts.append(r)
-            self._last_hash = continuum
+            append(r)
         self._forward_to_ledger(r)
         return deepcopy(r)
 
@@ -345,24 +357,20 @@ class KhipuChain:
         except Exception:
             pass
 
+    def _valid_link(self, receipt, previous):
+        packet = receipt.to_dict()
+        packet.pop("continuum_hash")
+        packet.pop("dsse")
+        return receipt.prev_hash == previous and self._hash_packet(packet) == receipt.continuum_hash
+
     def _verify_unlocked(self) -> bool:
-        """Recompute the chain while the caller holds ``self._lock``."""
-        prev = self.GENESIS
-        for r in self._receipts:
-            packet = {
-                "receipt_id": r.receipt_id, "ts": r.ts, "tool": r.tool,
-                "client_id": r.client_id, "operation_id": r.operation_id,
-                "status": r.status, "tripwire": r.tripwire,
-                "yuyay_min_axis": r.yuyay_min_axis,
-                "hatun_mcp_factor": r.hatun_mcp_factor,
-                "puriq_score": r.puriq_score, "detail": r.detail,
-                "chain_verified": r.chain_verified,
-                "prev_hash": prev,
-            }
-            if r.prev_hash != prev or self._hash_packet(packet) != r.continuum_hash:
+        """Recompute the whole chain while the caller holds the lock."""
+        previous = self.GENESIS
+        for receipt in self._receipts:
+            if not self._valid_link(receipt, previous):
                 return False
-            prev = r.continuum_hash
-        return self._last_hash == prev
+            previous = receipt.continuum_hash
+        return self._last_hash == previous
 
     def verify(self) -> bool:
         """Recompute the whole chain - auditor-grade ('verify our logs')."""

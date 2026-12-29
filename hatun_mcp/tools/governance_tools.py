@@ -43,7 +43,9 @@ def pacbayes_bound(emp_risk: float, kl: float, n: int, delta: float) -> float:
         raise ValueError("delta must be in (0,1)")
     if kl < 0:
         raise ValueError("kl must be >= 0")
-    slack = math.sqrt((kl + math.log(2.0 * math.sqrt(n) / delta)) / (2.0 * n))
+    # Keep the finite log term representable for very small positive delta.
+    log_term = math.log(2.0 * math.sqrt(n)) - math.log(delta)
+    slack = math.sqrt((kl + log_term) / (2.0 * n))
     return emp_risk + slack
 
 
@@ -95,7 +97,7 @@ def _install(mcp, khipu: KhipuChain, signer: DsseSigner, clients) -> None:
         parent_hash is advisory (the live chain links to its own last hash); when
         supplied and it does not match the live tip, we disclose the mismatch.
         """
-        live_tip = khipu._last_hash  # noqa: SLF001 - intentional read of live tip
+        live_tip = khipu.head_hash()
         tip_match = (parent_hash is None) or (parent_hash == live_tip)
         r = khipu.emit(
             tool="khipu_append_and_verify", client_id="mcp",
