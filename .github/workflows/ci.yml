@@ -42,6 +42,7 @@ jobs:
             tests/test_owned_model_preflight.py tests/test_governance.py tests/test_http_routes.py \
             tests/test_chain_gate.py tests/test_ledger_forward.py tests/test_receipt_ownership.py \
             tests/test_console_state.py tests/test_dependency_contract.py \
+            tests/test_live_hatun_public_runtime_witness.py \
             tests/test_second_brain_bounded.py tests/test_payment_context.py \
             tests/test_http_payment_admission.py -q
           node --test tests/test_owned_cortex_console.mjs

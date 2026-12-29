@@ -121,7 +121,7 @@ def _safe_body(response, *, route):
         raise PublicWitnessHold(route + "_JSON_" + str(exc)) from exc
 
 
-def check_observations(observations, *, expected_source: str):
+def check_observations(observations, *, expected_source: str, require_postgres=False):
     """Assess all four observed public surfaces, never authorize production."""
     if type(expected_source) is not str or _SHA40.fullmatch(expected_source) is None:
         raise PublicWitnessHold("EXPECTED_SOURCE_SHA_INVALID")
@@ -176,6 +176,17 @@ def check_observations(observations, *, expected_source: str):
     if checks.get("receipt_chain") != "VERIFIED":
         reason("RECEIPT_CHAIN_NOT_VERIFIED")
 
+    storage_observation = {}
+    if require_postgres:
+        # Keep the server's readiness claim distinct from the selected storage
+        # policy. Never copy an unexpected storage value into a private report.
+        storage = checks.get("receipt_storage")
+        if storage not in ("POSTGRESQL", "PROCESS_MEMORY"):
+            storage = "UNAVAILABLE"
+        storage_observation["receipt_storage"] = storage
+        if storage != "POSTGRESQL":
+            reason("POSTGRES_RECEIPT_STORAGE_NOT_REPORTED")
+
     deployed = build.get("build")
     revision = deployed.get("revision") if type(deployed) is dict else None
     if (
@@ -223,6 +234,7 @@ def check_observations(observations, *, expected_source: str):
         "observed_build_sha": revision if type(revision) is str else None,
         "liveness_http": raw_health["status"],
         "readiness_http": raw_ready["status"],
+        **storage_observation,
         "build_info_http": raw_build["status"],
         "anonymous_mcp_head_http": raw_mcp["status"],
         "liveness_observed": health_ok,
@@ -246,13 +258,15 @@ def check_observations(observations, *, expected_source: str):
     }
 
 
-def observe(*, fetch=fetch_public, expected_source=SOURCE_MAIN_AT_REVIEW):
+def observe(*, fetch=fetch_public, expected_source=SOURCE_MAIN_AT_REVIEW, require_postgres=False):
     if type(expected_source) is not str or _SHA40.fullmatch(expected_source) is None:
         raise PublicWitnessHold("EXPECTED_SOURCE_SHA_INVALID")
     observations = {}
     for method, path in ROUTES:
         observations[(method, path)] = fetch(method, path)
-    report = check_observations(observations, expected_source=expected_source)
+    report = check_observations(
+        observations, expected_source=expected_source, require_postgres=require_postgres
+    )
     report["observed_utc"] = datetime.now(UTC).isoformat()
     report["public_runtime_origin"] = CANONICAL_ORIGIN
     report["source_repository"] = SOURCE_REPOSITORY
@@ -281,9 +295,16 @@ def main(argv=None):
     )
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--expected-source", default=SOURCE_MAIN_AT_REVIEW)
+    parser.add_argument(
+        "--require-postgres",
+        action="store_true",
+        help="Flag /readyz unless it explicitly reports PostgreSQL receipt storage. Always HOLD.",
+    )
     args = parser.parse_args(argv)
     try:
-        report = observe(expected_source=args.expected_source)
+        report = observe(
+            expected_source=args.expected_source, require_postgres=args.require_postgres
+        )
         digest = save_create_only(args.out, report)
         print(
             json.dumps(
@@ -292,6 +313,7 @@ def main(argv=None):
                     "reasons": report["reasons"],
                     "liveness_http": report["liveness_http"],
                     "readiness_http": report["readiness_http"],
+                    **({"receipt_storage": report["receipt_storage"]} if args.require_postgres else {}),
                     "build_revision_matches_source": report["observed_build_sha"]
                     == args.expected_source,
                     "receipt_sha256": digest,

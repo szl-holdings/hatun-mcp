@@ -10,6 +10,26 @@ The optional PostgreSQL backend serializes Hatun receipt appends on one admitted
 4. Configure each process with `HATUN_KHIPU_MODE=postgres`, its own protected `HATUN_KHIPU_DSN` and its admitted `HATUN_KHIPU_EPOCH`. The first admission is epoch 1. A missing or partial durable configuration fails at startup. A legacy process with none of these settings still uses process memory. Keep database-owner credentials out of application processes. Use one application worker per writer and never fork a live session.
 5. Validate the source revision, writer identity, auth and signer admission through approved read-only checks. Require `/readyz` to report `receipt_storage=POSTGRESQL` and `receipt_chain=VERIFIED`; the standby must refuse receipt-producing calls and report unready. Verify the durable head/depth and a source-bound governed receipt with the selected owner-approved staging fixture. A standby that cannot acquire authority cannot start a governed backend call.
 
+## Check the public storage report
+
+Use the [public runtime witness](LIVE_HATUN_PUBLIC_RUNTIME_WITNESS.md) on the
+approved public origin. Pass the independently reviewed 40-character source
+revision and a new private output path. The command observes the live route
+only. Verify a private standby and the writer epoch separately before routing.
+
+```sh
+python tools/live_hatun_public_runtime_witness.py --require-postgres \
+  --expected-source "$APPROVED_HATUN_SHA" --out "$PRIVATE_WITNESS_PATH"
+```
+
+Read the saved report even though the command always returns exit 2 and HOLD.
+Require an exact `POSTGRESQL` storage label, a verified chain, HTTP 200 readiness
+and matching source. The extra reason `POSTGRES_RECEIPT_STORAGE_NOT_REPORTED`
+flags process memory or an unavailable label even if the server reports ready.
+A PostgreSQL label can appear on an unready server. A public observation cannot
+verify writer ownership, persistence, receipt continuity or signer trust, and
+never authorizes promotion. Without the flag the generic report is unchanged.
+
 ## Handoff and rollback
 
 1. Gate new work at the admitted origin and drain running requests. Close the source writer through the owner's service procedure. The database refuses a handoff while the old session or a governed request retains its lock.
